@@ -62,7 +62,7 @@ def main() -> None:
     sheet_name = None
     if uploaded is not None:
         try:
-            xl = pd.ExcelFile(uploaded)
+            xl = pd.ExcelFile(uploaded, engine="openpyxl")
             sheet_names = xl.sheet_names
             default_idx = 0
             for i, name in enumerate(sheet_names):
@@ -70,6 +70,12 @@ def main() -> None:
                     default_idx = i
                     break
             sheet_name = st.selectbox("选择数据 Sheet", sheet_names, index=default_idx)
+        except ImportError:
+            st.error(
+                "缺少 openpyxl 库，无法读取 .xlsx。"
+                "请执行 `pip3 install openpyxl` 后重启；"
+                "Streamlit Cloud 部署需在仓库放 requirements.txt 并包含 openpyxl。"
+            )
         except Exception as e:
             st.error(f"无法读取 Excel：{e}")
             return

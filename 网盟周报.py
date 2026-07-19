@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import math
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -758,37 +759,38 @@ def module_decline_4w(df: pd.DataFrame, w_cur: pd.Period, aff_week_long: pd.Data
     rev_pivot = wk.groupby(["_budget", "Week"])["Total Revenue"].sum().unstack(fill_value=0.0)
     prof_pivot = wk.groupby(["_budget", "Week"])["Total Profit"].sum().unstack(fill_value=0.0)
 
+    prof_daily = prof_pivot.div(DAYS_PER_WEEK)
+    prev_daily_df = prof_daily[prev_weeks]
+    peak_daily = prev_daily_df.max(axis=1)
+    peak_w_series = prev_daily_df.idxmax(axis=1)
+    cur_daily_series = prof_daily[w_cur] if w_cur in prof_daily.columns else pd.Series(0.0, index=prof_daily.index)
+    candidates = (peak_daily - cur_daily_series)[lambda s: s >= PROFIT_CHANGE_USD]
+
+    engine_cache: dict[tuple[pd.Period, pd.Period], AffiliateEngine] = {}
     rows = []
-    for bt in rev_pivot.index:
-        daily_by_week = {
-            w: float(prof_pivot.at[bt, w]) / DAYS_PER_WEEK if w in prof_pivot.columns else 0.0
-            for w in weeks
-        }
-        cur_daily = daily_by_week.get(w_cur, 0.0)
-
-        prev_daily = {w: daily_by_week[w] for w in prev_weeks}
-        if not prev_daily:
-            continue
-        peak_w = max(prev_daily, key=lambda w: prev_daily[w])
-        peak_daily = prev_daily[peak_w]
-
-        if peak_daily - cur_daily < PROFIT_CHANGE_USD:
-            continue
-
+    for bt in candidates.index:
+        peak_w = peak_w_series.at[bt]
+        peak_d = float(peak_daily.at[bt])
+        cur_d = float(cur_daily_series.at[bt])
         r_peak = float(rev_pivot.at[bt, peak_w]) if peak_w in rev_pivot.columns else 0.0
         r_cur = float(rev_pivot.at[bt, w_cur]) if w_cur in rev_pivot.columns else 0.0
-        p_peak = peak_daily * DAYS_PER_WEEK
-        p_cur = cur_daily * DAYS_PER_WEEK
+        p_peak = peak_d * DAYS_PER_WEEK
+        p_cur = cur_d * DAYS_PER_WEEK
         bd = dict(zip(BUDGET_DIMS, bt))
-        aff = affiliate_text_between(aff_week_long, "Week", bd, peak_w, w_cur, p_cur - p_peak)
+
+        key = (peak_w, w_cur)
+        if key not in engine_cache:
+            engine_cache[key] = AffiliateEngine.from_long(aff_week_long, "Week", peak_w, w_cur)
+        aff = engine_cache[key].narrative(bd, p_cur - p_peak)
+
         prev_rev = float(rev_pivot.at[bt, prev_weeks[-1]]) if prev_weeks[-1] in rev_pivot.columns else 0.0
         rows.append({
             **bd,
             "Status": status_map.get(bt, ""),
             "日均利润最高周": week_label(peak_w),
-            "最高周日均利润": peak_daily,
-            f"日均Total Profit({week_label(w_cur)})": cur_daily,
-            "利润变化幅度": cur_daily - peak_daily,
+            "最高周日均利润": peak_d,
+            f"日均Total Profit({week_label(w_cur)})": cur_d,
+            "利润变化幅度": cur_d - peak_d,
             f"日均Total Revenue(最高周)": r_peak / DAYS_PER_WEEK,
             f"日均Total Revenue({week_label(w_cur)})": r_cur / DAYS_PER_WEEK,
             f"Total Profit Rate(最高周)": profit_rate(r_peak, p_peak),
@@ -836,10 +838,10 @@ def run(input_path: str, output_path: str, sheet: str = "sum") -> None:
 
 
 def main() -> None:
-    desktop = "/Users/doraemonfang/Desktop"
+    base = Path(__file__).resolve().parent
     parser = argparse.ArgumentParser(description="网盟广告数据周报")
-    parser.add_argument("--input", default=f"{desktop}/周报数据.xlsx", help="输入 Excel")
-    parser.add_argument("--output", default=f"{desktop}/周报输出.xlsx", help="输出 Excel")
+    parser.add_argument("--input", default=str(base / "周报数据.xlsx"), help="输入 Excel")
+    parser.add_argument("--output", default=str(base / "周报输出.xlsx"), help="输出 Excel")
     parser.add_argument("--sheet", default="Sheet1", help="sum sheet 名称，默认 Sheet1")
     args = parser.parse_args()
     run(args.input, args.output, args.sheet)
